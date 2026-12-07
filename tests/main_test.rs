@@ -17,6 +17,10 @@ fn test_config_instances_mapping() {
         log_filename: "test.log".to_string(),
         log_rotate: "hourly".to_string(), // Trigger branch
         http_auth_token: None,
+        destinations: Default::default(),
+        http_host: "127.0.0.1".to_string(),
+        http_port: 3000,
+        http_allowed_cidrs: "127.0.0.0/8".to_string(),
         polling_interval_ms: 2000,
     };
 
@@ -71,6 +75,10 @@ fn test_config_instances_url_parsing() {
         log_filename: "test.log".to_string(),
         log_rotate: "daily".to_string(),
         http_auth_token: None,
+        destinations: Default::default(),
+        http_host: "127.0.0.1".to_string(),
+        http_port: 3000,
+        http_allowed_cidrs: "127.0.0.0/8".to_string(),
         polling_interval_ms: 2000,
     };
 
@@ -95,6 +103,10 @@ fn test_config_various_log_rotations() {
         log_filename: "test.log".to_string(),
         log_rotate: "never".to_string(), // Test 'never'
         http_auth_token: None,
+        destinations: Default::default(),
+        http_host: "127.0.0.1".to_string(),
+        http_port: 3000,
+        http_allowed_cidrs: "127.0.0.0/8".to_string(),
         polling_interval_ms: 2000,
     };
 
@@ -142,6 +154,10 @@ fn test_config_instances_complex_urls() {
         log_filename: "test.log".to_string(),
         log_rotate: "daily".to_string(),
         http_auth_token: Some("secret".into()),
+        destinations: Default::default(),
+        http_host: "127.0.0.1".to_string(),
+        http_port: 3000,
+        http_allowed_cidrs: "127.0.0.0/8".to_string(),
         polling_interval_ms: 500,
     };
 
@@ -184,6 +200,10 @@ fn test_config_instances_mapping_various() {
         log_filename: "f".into(),
         log_rotate: "d".into(),
         http_auth_token: None,
+        destinations: Default::default(),
+        http_host: "127.0.0.1".to_string(),
+        http_port: 3000,
+        http_allowed_cidrs: "127.0.0.0/8".to_string(),
         polling_interval_ms: 100,
     };
 

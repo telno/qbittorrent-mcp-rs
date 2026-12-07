@@ -82,6 +82,10 @@ async fn test_run_app_no_instances_error() {
         log_filename: "f".into(),
         log_rotate: "d".into(),
         http_auth_token: None,
+        destinations: Default::default(),
+        http_host: "127.0.0.1".to_string(),
+        http_port: 3000,
+        http_allowed_cidrs: "127.0.0.0/8".to_string(),
         polling_interval_ms: 100,
     };
 
@@ -127,6 +131,10 @@ async fn test_run_app_https_and_port() {
         log_filename: "f".into(),
         log_rotate: "d".into(),
         http_auth_token: None,
+        destinations: Default::default(),
+        http_host: "127.0.0.1".to_string(),
+        http_port: 3000,
+        http_allowed_cidrs: "127.0.0.0/8".to_string(),
         polling_interval_ms: 100,
     };
 

@@ -28,6 +28,10 @@ pub struct AppConfig {
     pub log_filename: String,
     pub log_rotate: String,
     pub http_auth_token: Option<String>,
+    /// Download destinations: name -> absolute directory. When set, `add_torrent` accepts only
+    /// these names and nothing else decides where files land.
+    #[serde(default)]
+    pub destinations: std::collections::HashMap<String, String>,
     #[serde(default = "default_http_host")]
     pub http_host: String,
     #[serde(default = "default_http_port")]
@@ -37,6 +41,35 @@ pub struct AppConfig {
     pub http_allowed_cidrs: String,
     #[serde(default)]
     pub polling_interval_ms: u64,
+}
+
+/// Checks the destination map and returns it keyed by name. Paths must be absolute and free of
+/// `..`, and names must be unique ignoring case, so a name lookup is never ambiguous.
+pub fn validate_destinations(
+    raw: &std::collections::HashMap<String, String>,
+) -> anyhow::Result<std::collections::BTreeMap<String, String>> {
+    use std::path::{Component, Path};
+    let mut out = std::collections::BTreeMap::new();
+    let mut seen = std::collections::HashSet::new();
+    for (name, path) in raw {
+        let name = name.trim();
+        if name.is_empty() {
+            anyhow::bail!("Destination names must not be empty");
+        }
+        if !seen.insert(name.to_lowercase()) {
+            anyhow::bail!("Destination '{}' is defined twice (names ignore case)", name);
+        }
+        let p = Path::new(path.trim());
+        if !p.is_absolute() {
+            anyhow::bail!("Destination '{}' must be an absolute path, got '{}'", name, path);
+        }
+        if p.components().any(|c| matches!(c, Component::ParentDir)) {
+            anyhow::bail!("Destination '{}' must not contain '..'", name);
+        }
+        let cleaned = p.to_string_lossy().trim_end_matches('/').to_string();
+        out.insert(name.to_string(), if cleaned.is_empty() { "/".into() } else { cleaned });
+    }
+    Ok(out)
 }
 
 fn default_http_host() -> String {
@@ -303,6 +336,7 @@ mod tests {
             log_filename: "test.log".to_string(),
             log_rotate: "daily".to_string(),
             http_auth_token: None,
+            destinations: Default::default(),
             http_host: default_http_host(),
             http_port: default_http_port(),
             http_allowed_cidrs: default_http_allowed_cidrs(),
@@ -406,6 +440,7 @@ mod tests {
             log_filename: "f".into(),
             log_rotate: "d".into(),
             http_auth_token: None,
+            destinations: Default::default(),
             http_host: default_http_host(),
             http_port: default_http_port(),
             http_allowed_cidrs: default_http_allowed_cidrs(),

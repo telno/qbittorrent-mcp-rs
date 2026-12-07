@@ -69,7 +69,21 @@ pub async fn run_app(
         anyhow::bail!("No qBittorrent instances configured");
     }
 
-    let server = McpServer::new(clients.clone(), config.lazy_mode);
+    let destinations = crate::config::validate_destinations(&config.destinations)?;
+    if destinations.is_empty() {
+        tracing::warn!(
+            "No destinations configured: add_torrent will accept any save_path the client sends"
+        );
+    } else {
+        for (name, path) in &destinations {
+            if !std::path::Path::new(path).is_dir() {
+                tracing::warn!("Destination '{}' ({}) is not a directory right now", name, path);
+            }
+        }
+        info!("Download destinations: {:?}", destinations.keys().collect::<Vec<_>>());
+    }
+    let server =
+        McpServer::new(clients.clone(), config.lazy_mode).with_destinations(destinations);
 
     // Spawn background polling task for notifications
     server.start_event_loop(config.polling_interval_ms);

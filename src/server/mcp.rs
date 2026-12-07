@@ -46,6 +46,7 @@ struct McpState {
 #[derive(Clone)]
 pub struct McpServer {
     clients: HashMap<String, QBitClient>,
+    destinations: Arc<std::collections::BTreeMap<String, String>>,
     state: Arc<Mutex<McpState>>,
 }
 
@@ -53,6 +54,7 @@ impl McpServer {
     pub fn new(clients: HashMap<String, QBitClient>, lazy_mode: bool) -> Self {
         Self {
             clients,
+            destinations: Arc::new(std::collections::BTreeMap::new()),
             state: Arc::new(Mutex::new(McpState {
                 lazy_mode,
                 tools_loaded: !lazy_mode,
@@ -644,6 +646,7 @@ impl McpServer {
         tools.extend(self.get_transfer_tools());
         tools.extend(self.get_rss_tools());
         tools.extend(self.get_app_tools());
+        self.apply_destinations(&mut tools);
 
         // Inject instance parameter into all tools
         tools
@@ -1107,6 +1110,7 @@ impl McpServer {
             "list_torrents" => self.handle_list_torrents(client, args).await,
             "manage_torrents" => self.handle_manage_torrents(client, args).await,
             "add_torrent" => self.handle_add_torrent(client, args).await,
+            "list_destinations" => self.handle_list_destinations(),
             "delete_torrent" => self.handle_delete_torrent(client, args).await,
             "get_torrent_files" => self.handle_get_torrent_files(client, args).await,
             "inspect_torrent" => self.handle_inspect_torrent(client, args).await,
@@ -1617,9 +1621,40 @@ impl McpServer {
             .get("url")
             .and_then(|v| v.as_str())
             .ok_or(anyhow::anyhow!("Missing url"))?;
-        let save_path = args.get("save_path").and_then(|v| v.as_str());
-        let category = args.get("category").and_then(|v| v.as_str());
-        client.add_torrent(url, save_path, category).await?;
+        let (save_path, category): (Option<String>, Option<String>) = if self.destinations.is_empty()
+        {
+            (
+                args.get("save_path").and_then(|v| v.as_str()).map(String::from),
+                args.get("category").and_then(|v| v.as_str()).map(String::from),
+            )
+        } else {
+            if args.get("save_path").is_some() || args.get("category").is_some() {
+                anyhow::bail!(
+                    "save_path and category are not accepted; pass 'destination' (one of: {})",
+                    self.destination_names()
+                );
+            }
+            let name = args
+                .get("destination")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "Missing destination (one of: {})",
+                        self.destination_names()
+                    )
+                })?;
+            let path = self.resolve_destination(name).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "Unknown destination '{}' (one of: {})",
+                    name,
+                    self.destination_names()
+                )
+            })?;
+            (Some(path.to_string()), None)
+        };
+        client
+            .add_torrent(url, save_path.as_deref(), category.as_deref())
+            .await?;
         Ok(json!({ "content": [{ "type": "text", "text": "Torrent added successfully" }] }))
     }
 
@@ -2097,6 +2132,62 @@ impl McpServer {
     async fn handle_shutdown_app(&self, client: &QBitClient) -> Result<Value> {
         client.shutdown_app().await?;
         Ok(json!({ "content": [{ "type": "text", "text": "Shutdown command sent" }] }))
+    }
+
+    /// Restricts `add_torrent` to the named download directories.
+    pub fn with_destinations(mut self, destinations: std::collections::BTreeMap<String, String>) -> Self {
+        self.destinations = Arc::new(destinations);
+        self
+    }
+
+    fn destination_names(&self) -> String {
+        self.destinations.keys().cloned().collect::<Vec<_>>().join(", ")
+    }
+
+    fn resolve_destination(&self, name: &str) -> Option<&str> {
+        self.destinations
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name.trim()))
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// With destinations configured, `add_torrent` takes a required `destination` name instead
+    /// of a free-form `save_path` or `category`, and `list_destinations` is added.
+    fn apply_destinations(&self, tools: &mut Vec<Value>) {
+        if self.destinations.is_empty() {
+            return;
+        }
+        let names: Vec<&String> = self.destinations.keys().collect();
+        for t in tools.iter_mut() {
+            if t.get("name").and_then(|n| n.as_str()) == Some("add_torrent") {
+                t["description"] = json!(
+                    "Add a new torrent. The download location is chosen by 'destination', a named directory configured on the server."
+                );
+                t["inputSchema"] = json!({
+                    "type": "object",
+                    "properties": {
+                        "url": { "type": "string", "description": "Magnet URI or HTTP URL" },
+                        "destination": { "type": "string", "enum": names, "description": "Where to save the download" }
+                    },
+                    "required": ["url", "destination"]
+                });
+            }
+        }
+        tools.push(json!({
+            "name": "list_destinations",
+            "description": "List the named download destinations add_torrent accepts",
+            "inputSchema": { "type": "object", "properties": {}, "required": [] }
+        }));
+    }
+
+    fn handle_list_destinations(&self) -> Result<Value> {
+        let list: Vec<Value> = self
+            .destinations
+            .iter()
+            .map(|(name, path)| json!({ "name": name, "path": path }))
+            .collect();
+        let text = serde_json::to_string_pretty(&list)?;
+        Ok(json!({ "content": [{ "type": "text", "text": text }] }))
     }
 
     pub fn start_event_loop(&self, interval_ms: u64) {

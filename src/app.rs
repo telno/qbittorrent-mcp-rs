@@ -1,6 +1,6 @@
 use crate::client::QBitClient;
 use crate::config::AppConfig;
-use crate::server::http::run_http_server;
+use crate::server::http::run_http_server_with_acl;
 use crate::server::mcp::McpServer;
 use std::collections::HashMap;
 use tracing::{error, info};
@@ -77,10 +77,22 @@ pub async fn run_app(
     let server_clone = server.clone();
     let mut server_handle = match config.server_mode.as_str() {
         "http" => {
-            // Hardcoded port 3000 for now as it was in the original main.rs
+            let cidrs = crate::server::http::parse_cidrs(&config.http_allowed_cidrs)?;
+            if config.http_auth_token.is_none() {
+                tracing::warn!("HTTP mode is running without an auth token");
+            }
             tokio::spawn(async move {
-                let _ =
-                    run_http_server(server_clone, "0.0.0.0", 3000, config.http_auth_token).await;
+                if let Err(e) = run_http_server_with_acl(
+                    server_clone,
+                    &config.http_host,
+                    config.http_port,
+                    config.http_auth_token,
+                    cidrs,
+                )
+                .await
+                {
+                    error!("HTTP server stopped: {}", e);
+                }
             })
         }
         _ => tokio::spawn(async move {

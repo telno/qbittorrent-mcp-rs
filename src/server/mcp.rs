@@ -901,7 +901,10 @@ impl McpServer {
                     "type": "object",
                     "properties": {
                         "query": { "type": "string", "description": "Search query" },
-                        "category": { "type": "string", "description": "Optional category" }
+                        "category": { "type": "string", "description": "Optional category" },
+                        "sort_by": { "type": "string", "enum": ["seeders", "leechers", "size", "date", "name"], "description": "Column to sort results by. Defaults to seeders." },
+                        "order": { "type": "string", "enum": ["asc", "desc"], "description": "Sort direction. Defaults to desc for seeders, leechers, size and date, and asc for name." },
+                        "limit": { "type": "integer", "minimum": 1, "description": "Return at most this many results after sorting. Defaults to all." }
                     },
                     "required": ["query"]
                 }
@@ -1576,6 +1579,14 @@ impl McpServer {
             .and_then(|v| v.as_str())
             .ok_or(anyhow::anyhow!("Missing query"))?;
         let category = args.get("category").and_then(|v| v.as_str());
+        let sort_by = args
+            .get("sort_by")
+            .and_then(|v| v.as_str())
+            .unwrap_or("seeders");
+        let order = args.get("order").and_then(|v| v.as_str());
+        let limit = args.get("limit").and_then(|v| v.as_u64());
+        // Reject bad sort arguments before starting a search.
+        sort_search_results(&mut Vec::new(), sort_by, order)?;
 
         let id = client.start_search(query, category).await?;
 
@@ -1593,6 +1604,10 @@ impl McpServer {
         }
         let _ = client.stop_search(id).await;
         let _ = client.delete_search(id).await;
+        sort_search_results(&mut final_results, sort_by, order)?;
+        if let Some(limit) = limit {
+            final_results.truncate(limit as usize);
+        }
         let text = serde_json::to_string_pretty(&final_results)?;
         Ok(json!({ "content": [{ "type": "text", "text": text }] }))
     }
@@ -2182,6 +2197,53 @@ impl McpServer {
     }
 }
 
+/// Sorts search results in place. `order` of `None` picks the natural direction for the
+/// column: descending for numbers and dates, ascending for names. Results with no publish
+/// date sort last in either direction.
+pub(crate) fn sort_search_results(
+    results: &mut [crate::models::SearchResult],
+    sort_by: &str,
+    order: Option<&str>,
+) -> Result<()> {
+    use std::cmp::Ordering;
+
+    let default_desc = sort_by != "name";
+    let desc = match order {
+        None => default_desc,
+        Some("desc") => true,
+        Some("asc") => false,
+        Some(other) => anyhow::bail!("Invalid order '{}': use 'asc' or 'desc'", other),
+    };
+    let directed = |o: Ordering| if desc { o.reverse() } else { o };
+
+    match sort_by {
+        "seeders" => results.sort_by(|a, b| directed(a.nb_seeders.cmp(&b.nb_seeders))),
+        "leechers" => results.sort_by(|a, b| directed(a.nb_leechers.cmp(&b.nb_leechers))),
+        "size" => results.sort_by(|a, b| directed(a.file_size.cmp(&b.file_size))),
+        "name" => results.sort_by(|a, b| {
+            directed(
+                a.file_name
+                    .to_lowercase()
+                    .cmp(&b.file_name.to_lowercase()),
+            )
+        }),
+        "date" => results.sort_by(|a, b| {
+            let known = |r: &crate::models::SearchResult| r.pub_date.filter(|d| *d > 0);
+            match (known(a), known(b)) {
+                (Some(x), Some(y)) => directed(x.cmp(&y)),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => Ordering::Equal,
+            }
+        }),
+        other => anyhow::bail!(
+            "Invalid sort_by '{}': use seeders, leechers, size, date or name",
+            other
+        ),
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2603,5 +2665,81 @@ mod tests {
         {
             assert_ne!(error["message"], "Unknown tool: get_system_info");
         }
+    }
+}
+
+#[cfg(test)]
+mod search_sort_tests {
+    use super::sort_search_results;
+    use crate::models::SearchResult;
+
+    fn r(name: &str, seeders: i64, leechers: i64, size: i64, date: Option<i64>) -> SearchResult {
+        SearchResult {
+            file_name: name.into(),
+            file_url: String::new(),
+            file_size: size,
+            nb_seeders: seeders,
+            nb_leechers: leechers,
+            site_url: String::new(),
+            pub_date: date,
+        }
+    }
+
+    fn names(v: &[SearchResult]) -> Vec<&str> {
+        v.iter().map(|x| x.file_name.as_str()).collect()
+    }
+
+    fn sample() -> Vec<SearchResult> {
+        vec![
+            r("b", 5, 9, 300, Some(200)),
+            r("A", 50, 1, 100, None),
+            r("c", 20, 4, 200, Some(300)),
+            r("d", 20, 7, 50, Some(-1)),
+        ]
+    }
+
+    #[test]
+    fn seeders_descending_by_default() {
+        let mut v = sample();
+        sort_search_results(&mut v, "seeders", None).unwrap();
+        assert_eq!(v[0].file_name, "A");
+        assert_eq!(v[3].file_name, "b");
+    }
+
+    #[test]
+    fn numeric_columns_default_descending_and_flip_ascending() {
+        let mut v = sample();
+        sort_search_results(&mut v, "leechers", None).unwrap();
+        assert_eq!(names(&v), ["b", "d", "c", "A"]);
+        sort_search_results(&mut v, "leechers", Some("asc")).unwrap();
+        assert_eq!(names(&v), ["A", "c", "d", "b"]);
+        sort_search_results(&mut v, "size", None).unwrap();
+        assert_eq!(names(&v), ["b", "c", "A", "d"]);
+    }
+
+    #[test]
+    fn name_defaults_ascending_case_insensitive() {
+        let mut v = sample();
+        sort_search_results(&mut v, "name", None).unwrap();
+        assert_eq!(names(&v), ["A", "b", "c", "d"]);
+        sort_search_results(&mut v, "name", Some("desc")).unwrap();
+        assert_eq!(names(&v), ["d", "c", "b", "A"]);
+    }
+
+    #[test]
+    fn missing_dates_sort_last_either_direction() {
+        let mut v = sample();
+        sort_search_results(&mut v, "date", None).unwrap();
+        assert_eq!(&names(&v)[..2], ["c", "b"]);
+        sort_search_results(&mut v, "date", Some("asc")).unwrap();
+        assert_eq!(&names(&v)[..2], ["b", "c"]);
+        assert!(v[2..].iter().all(|x| x.pub_date.is_none_or(|d| d <= 0)));
+    }
+
+    #[test]
+    fn rejects_bad_arguments() {
+        let mut v = sample();
+        assert!(sort_search_results(&mut v, "bogus", None).is_err());
+        assert!(sort_search_results(&mut v, "seeders", Some("up")).is_err());
     }
 }

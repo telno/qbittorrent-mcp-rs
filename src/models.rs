@@ -116,6 +116,9 @@ pub struct SearchResult {
     pub nb_leechers: i64,
     #[serde(rename = "siteUrl")]
     pub site_url: String,
+    /// Unix timestamp in seconds; absent or non-positive when the plugin gives none.
+    #[serde(rename = "pubDate", default)]
+    pub pub_date: Option<i64>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

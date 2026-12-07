@@ -28,8 +28,27 @@ pub struct AppConfig {
     pub log_filename: String,
     pub log_rotate: String,
     pub http_auth_token: Option<String>,
+    #[serde(default = "default_http_host")]
+    pub http_host: String,
+    #[serde(default = "default_http_port")]
+    pub http_port: u16,
+    /// Comma-separated CIDRs allowed to reach the HTTP server.
+    #[serde(default = "default_http_allowed_cidrs")]
+    pub http_allowed_cidrs: String,
     #[serde(default)]
     pub polling_interval_ms: u64,
+}
+
+fn default_http_host() -> String {
+    "127.0.0.1".to_string()
+}
+
+fn default_http_port() -> u16 {
+    3000
+}
+
+fn default_http_allowed_cidrs() -> String {
+    "127.0.0.0/8,::1/128".to_string()
 }
 
 impl AppConfig {
@@ -72,6 +91,9 @@ impl AppConfig {
             .set_default("log_dir", ".")?
             .set_default("log_filename", "qbittorrent-mcp-rs.log")?
             .set_default("log_rotate", "daily")?
+            .set_default("http_host", default_http_host())?
+            .set_default("http_port", default_http_port() as i64)?
+            .set_default("http_allowed_cidrs", default_http_allowed_cidrs())?
             .set_default("polling_interval_ms", 2000)?;
 
         // 3. Load from File
@@ -128,6 +150,15 @@ impl AppConfig {
         }
         if let Some(token) = matches.get_one::<String>("http_auth_token") {
             builder = builder.set_override("http_auth_token", token.as_str())?;
+        }
+        if let Some(v) = matches.get_one::<String>("http_host") {
+            builder = builder.set_override("http_host", v.as_str())?;
+        }
+        if let Some(v) = matches.get_one::<u16>("http_port") {
+            builder = builder.set_override("http_port", *v)?;
+        }
+        if let Some(v) = matches.get_one::<String>("http_allowed_cidrs") {
+            builder = builder.set_override("http_allowed_cidrs", v.as_str())?;
         }
         if let Some(interval) = matches.get_one::<u64>("polling_interval_ms") {
             builder = builder.set_override("polling_interval_ms", *interval)?;
@@ -222,6 +253,22 @@ fn parse_args(args: Vec<String>) -> ArgMatches {
                 .help("Authentication token for HTTP server mode"),
         )
         .arg(
+            Arg::new("http_host")
+                .long("http-host")
+                .help("Bind address for HTTP server mode (default 127.0.0.1)"),
+        )
+        .arg(
+            Arg::new("http_port")
+                .long("http-port")
+                .help("Port for HTTP server mode (default 3000)")
+                .value_parser(clap::value_parser!(u16)),
+        )
+        .arg(
+            Arg::new("http_allowed_cidrs")
+                .long("http-allowed-cidrs")
+                .help("Comma-separated CIDRs allowed to connect in HTTP mode (default loopback only)"),
+        )
+        .arg(
             Arg::new("polling_interval_ms")
                 .long("polling-interval-ms")
                 .help("Polling interval for notifications (ms)")
@@ -256,6 +303,9 @@ mod tests {
             log_filename: "test.log".to_string(),
             log_rotate: "daily".to_string(),
             http_auth_token: None,
+            http_host: default_http_host(),
+            http_port: default_http_port(),
+            http_allowed_cidrs: default_http_allowed_cidrs(),
             polling_interval_ms: 1000,
         };
 
@@ -356,6 +406,9 @@ mod tests {
             log_filename: "f".into(),
             log_rotate: "d".into(),
             http_auth_token: None,
+            http_host: default_http_host(),
+            http_port: default_http_port(),
+            http_allowed_cidrs: default_http_allowed_cidrs(),
             polling_interval_ms: 100,
         };
         let instances = config.get_instances();

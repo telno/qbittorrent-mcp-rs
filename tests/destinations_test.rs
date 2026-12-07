@@ -91,3 +91,42 @@ async fn add_torrent_rejects_bad_requests_without_calling_qbittorrent() {
         assert!(r.is_err(), "{:?}", r);
     }
 }
+
+#[tokio::test]
+async fn disabled_tools_are_hidden_and_refused() {
+    let mock = MockServer::start().await;
+    Mock::given(method("POST")).respond_with(ResponseTemplate::new(200)).expect(0).mount(&mock).await;
+    let server = server_for(&mock)
+        .with_disabled_tools(["set_app_preferences".to_string(), "shutdown_app".to_string()]);
+    let res = call(&server, "tools/list", json!({})).await.unwrap();
+    let names: Vec<&str> = res["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert!(!names.contains(&"set_app_preferences"));
+    assert!(!names.contains(&"shutdown_app"));
+    assert!(names.contains(&"search_torrents"));
+    for tool in ["shutdown_app", "set_app_preferences"] {
+        let r = call(&server, "tools/call", json!({ "name": tool, "arguments": {} })).await;
+        assert!(r.is_err(), "{tool} should be refused");
+    }
+}
+
+#[tokio::test]
+async fn queue_actions_call_the_matching_endpoint() {
+    let mock = MockServer::start().await;
+    for (action, endpoint) in [
+        ("queue_top", "topPrio"),
+        ("queue_bottom", "bottomPrio"),
+        ("queue_up", "increasePrio"),
+        ("queue_down", "decreasePrio"),
+    ] {
+        Mock::given(method("POST"))
+            .and(path(format!("/api/v2/torrents/{endpoint}")))
+            .and(body_string_contains("hashes=abc"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&mock)
+            .await;
+        let server = server_for(&mock);
+        let params = json!({ "name": "manage_torrents", "arguments": { "hashes": "abc", "action": action } });
+        call(&server, "tools/call", params).await.unwrap();
+    }
+}

@@ -83,7 +83,12 @@ pub async fn run_app(
         info!("Download destinations: {:?}", destinations.keys().collect::<Vec<_>>());
     }
     let server =
-        McpServer::new(clients.clone(), config.lazy_mode).with_destinations(destinations);
+        McpServer::new(clients.clone(), config.lazy_mode)
+            .with_destinations(destinations)
+            .with_disabled_tools(config.disabled_tools.clone());
+    if !config.disabled_tools.is_empty() {
+        info!("Disabled tools: {:?}", config.disabled_tools);
+    }
 
     // Spawn background polling task for notifications
     server.start_event_loop(config.polling_interval_ms);

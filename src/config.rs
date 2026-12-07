@@ -32,6 +32,9 @@ pub struct AppConfig {
     /// these names and nothing else decides where files land.
     #[serde(default)]
     pub destinations: std::collections::HashMap<String, String>,
+    /// Tool names to hide from `tools/list` and refuse in `tools/call`.
+    #[serde(default)]
+    pub disabled_tools: Vec<String>,
     #[serde(default = "default_http_host")]
     pub http_host: String,
     #[serde(default = "default_http_port")]
@@ -337,6 +340,7 @@ mod tests {
             log_rotate: "daily".to_string(),
             http_auth_token: None,
             destinations: Default::default(),
+            disabled_tools: Vec::new(),
             http_host: default_http_host(),
             http_port: default_http_port(),
             http_allowed_cidrs: default_http_allowed_cidrs(),
@@ -441,6 +445,7 @@ mod tests {
             log_rotate: "d".into(),
             http_auth_token: None,
             destinations: Default::default(),
+            disabled_tools: Vec::new(),
             http_host: default_http_host(),
             http_port: default_http_port(),
             http_allowed_cidrs: default_http_allowed_cidrs(),

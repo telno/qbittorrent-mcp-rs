@@ -47,6 +47,7 @@ struct McpState {
 pub struct McpServer {
     clients: HashMap<String, QBitClient>,
     destinations: Arc<std::collections::BTreeMap<String, String>>,
+    disabled_tools: Arc<std::collections::HashSet<String>>,
     state: Arc<Mutex<McpState>>,
 }
 
@@ -55,6 +56,7 @@ impl McpServer {
         Self {
             clients,
             destinations: Arc::new(std::collections::BTreeMap::new()),
+            disabled_tools: Arc::new(std::collections::HashSet::new()),
             state: Arc::new(Mutex::new(McpState {
                 lazy_mode,
                 tools_loaded: !lazy_mode,
@@ -647,6 +649,11 @@ impl McpServer {
         tools.extend(self.get_rss_tools());
         tools.extend(self.get_app_tools());
         self.apply_destinations(&mut tools);
+        tools.retain(|t| {
+            t.get("name")
+                .and_then(|n| n.as_str())
+                .is_none_or(|n| !self.disabled_tools.contains(n))
+        });
 
         // Inject instance parameter into all tools
         tools
@@ -706,6 +713,7 @@ impl McpServer {
                             "type": "string",
                             "enum": [
                                 "pause", "resume", "reannounce", "recheck",
+                                "queue_top", "queue_bottom", "queue_up", "queue_down",
                                 "set_category", "add_tags", "remove_tags",
                                 "set_share_limits", "set_speed_limits",
                                 "toggle_sequential", "toggle_first_last_prio",
@@ -1098,6 +1106,9 @@ impl McpServer {
     }
 
     pub async fn call_tool(&self, name: &str, args: &Value) -> Result<Value> {
+        if self.disabled_tools.contains(name) {
+            anyhow::bail!("Tool '{}' is disabled on this server", name);
+        }
         if name == "show_all_tools" {
             return self.handle_show_all_tools();
         }
@@ -1503,6 +1514,10 @@ impl McpServer {
             "resume" => client.resume_torrents(hashes).await?,
             "reannounce" => client.reannounce_torrents(hashes).await?,
             "recheck" => client.recheck_torrents(hashes).await?,
+            "queue_top" => client.set_queue_priority(hashes, "topPrio").await?,
+            "queue_bottom" => client.set_queue_priority(hashes, "bottomPrio").await?,
+            "queue_up" => client.set_queue_priority(hashes, "increasePrio").await?,
+            "queue_down" => client.set_queue_priority(hashes, "decreasePrio").await?,
             "set_category" => {
                 let category = args
                     .get("category")
@@ -2140,6 +2155,12 @@ impl McpServer {
         self
     }
 
+    /// Hides the named tools from `tools/list` and refuses calls to them.
+    pub fn with_disabled_tools(mut self, names: impl IntoIterator<Item = String>) -> Self {
+        self.disabled_tools = Arc::new(names.into_iter().collect());
+        self
+    }
+
     fn destination_names(&self) -> String {
         self.destinations.keys().cloned().collect::<Vec<_>>().join(", ")
     }
@@ -2341,7 +2362,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_rules_of_engagement_prompt() {
-        let client = QBitClient::new("http://localhost:8080", "admin", "adminadmin", false);
+        let client = QBitClient::new("http://127.0.0.1:9", "admin", "adminadmin", false);
         let mut clients = HashMap::new();
         clients.insert("default".to_string(), client);
         let server = McpServer::new(clients, false);
@@ -2383,7 +2404,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_tool_call_routing() {
-        let client = QBitClient::new("http://localhost:8080", "admin", "adminadmin", false);
+        let client = QBitClient::new("http://127.0.0.1:9", "admin", "adminadmin", false);
         let mut clients = HashMap::new();
         clients.insert("default".to_string(), client);
         let server = McpServer::new(clients, false);
@@ -2485,7 +2506,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_resource_routing() {
-        let client = QBitClient::new("http://localhost:8080", "admin", "adminadmin", false);
+        let client = QBitClient::new("http://127.0.0.1:9", "admin", "adminadmin", false);
         let mut clients = HashMap::new();
         clients.insert("default".to_string(), client);
         let server = McpServer::new(clients, false);
@@ -2512,7 +2533,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_event_loop_init() {
-        let client = QBitClient::new("http://localhost:8080", "admin", "adminadmin", false);
+        let client = QBitClient::new("http://127.0.0.1:9", "admin", "adminadmin", false);
         let mut clients = HashMap::new();
         clients.insert("default".to_string(), client);
         let server = McpServer::new(clients, false);
@@ -2655,7 +2676,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_manage_torrents_routing() {
-        let client = QBitClient::new("http://localhost:8080", "admin", "adminadmin", false);
+        let client = QBitClient::new("http://127.0.0.1:9", "admin", "adminadmin", false);
         let mut clients = HashMap::new();
         clients.insert("default".to_string(), client);
         let server = McpServer::new(clients, false);
@@ -2710,7 +2731,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_inspect_torrent_routing() {
-        let client = QBitClient::new("http://localhost:8080", "admin", "adminadmin", false);
+        let client = QBitClient::new("http://127.0.0.1:9", "admin", "adminadmin", false);
         let mut clients = HashMap::new();
         clients.insert("default".to_string(), client);
         let server = McpServer::new(clients, false);
@@ -2735,7 +2756,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_get_system_info_routing() {
-        let client = QBitClient::new("http://localhost:8080", "admin", "adminadmin", false);
+        let client = QBitClient::new("http://127.0.0.1:9", "admin", "adminadmin", false);
         let mut clients = HashMap::new();
         clients.insert("default".to_string(), client);
         let server = McpServer::new(clients, false);

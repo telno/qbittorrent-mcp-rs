@@ -177,6 +177,24 @@ impl QBitClient {
         }
     }
 
+    /// Moves torrents in the download queue. `op` is one of `topPrio`, `bottomPrio`,
+    /// `increasePrio` or `decreasePrio`; queueing must be enabled in qBittorrent.
+    pub async fn set_queue_priority(&self, hashes: &str, op: &str) -> Result<()> {
+        if !matches!(op, "topPrio" | "bottomPrio" | "increasePrio" | "decreasePrio") {
+            return Err(anyhow!("Unknown queue operation: {}", op));
+        }
+        let url = format!("{}/api/v2/torrents/{}", self.base_url, op);
+        let params = [("hashes", hashes)];
+        let resp = self.http.post(&url).form(&params).send().await?;
+        if resp.status().is_success() {
+            Ok(())
+        } else if resp.status() == reqwest::StatusCode::CONFLICT {
+            Err(anyhow!("Torrent queueing is not enabled in qBittorrent"))
+        } else {
+            Err(anyhow!("Failed to change queue position: {}", resp.status()))
+        }
+    }
+
     pub async fn pause_torrents(&self, hashes: &str) -> Result<()> {
         // Try v5 "stop" endpoint first
         let url_stop = format!("{}/api/v2/torrents/stop", self.base_url);

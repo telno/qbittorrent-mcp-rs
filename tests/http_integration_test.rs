@@ -9,7 +9,7 @@ use std::time::Duration;
 use tokio::time::timeout;
 
 async fn setup_test_server(auth_token: Option<String>) -> (String, tokio::task::JoinHandle<()>) {
-    let client = QBitClient::new("http://localhost:8080", "admin", "adminadmin", false);
+    let client = QBitClient::new("http://127.0.0.1:9", "admin", "adminadmin", false);
     let mut clients = HashMap::new();
     clients.insert("default".to_string(), client);
     let server = McpServer::new(clients, false);
@@ -148,7 +148,7 @@ async fn test_http_session_not_found() -> Result<()> {
 
 #[tokio::test]
 async fn test_run_http_server_execution() -> Result<()> {
-    let client = QBitClient::new("http://localhost:8080", "admin", "adminadmin", false);
+    let client = QBitClient::new("http://127.0.0.1:9", "admin", "adminadmin", false);
     let mut clients = HashMap::new();
     clients.insert("default".to_string(), client);
     let server = McpServer::new(clients, false);
